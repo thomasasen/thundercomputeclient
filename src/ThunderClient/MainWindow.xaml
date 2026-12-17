@@ -206,16 +206,29 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <StackPanel>
                         <TextBlock FontSize="24" FontWeight="SemiBold" Text="Workflow-Bibliothek" />
+                        <TextBlock Style="{StaticResource FieldHint}" Text="Wähle die passende Modellkategorie. Jede Kategorie hat ihre eigene Bereitstellung." Margin="0,5,0,6" />
+                        <WrapPanel>
+                            <Button x:Name="ComfyWorkflowCategoryButton" Click="ShowComfyWorkflows_Click" Content="Bild &amp; Video · ComfyUI" FontWeight="Bold" />
+                            <Button x:Name="StoryWorkflowCategoryButton" Click="ShowStoryWorkflows_Click" Content="Text-KI · Painted Fantasy" />
+                        </WrapPanel>
+                    </StackPanel>
+                    <Grid x:Name="ComfyWorkflowPanel" Grid.Row="1">
+                <Grid Margin="0,6,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel>
                         <TextBlock Foreground="{DynamicResource SubtleBrush}"
                                    Text="Automatisch erkannt aus workflows/*/model.json und vorhandenen Canvas-Dateien. Mehrfachauswahl aktivieren." Margin="0,7,0,10" />
                     </StackPanel>
                     <Border Grid.Row="1" Style="{StaticResource SurfaceCard}" Padding="9">
                         <DataGrid ItemsSource="{Binding Workflows}" SelectedItem="{Binding SelectedWorkflow}"
-                              CanUserAddRows="False" MinHeight="250">
+                              CanUserAddRows="False" MinHeight="125">
                         <DataGrid.Columns>
                             <DataGridTemplateColumn Header="Auswahl" Width="75">
                                 <DataGridTemplateColumn.CellTemplate>
@@ -255,6 +268,39 @@
                         <TextBlock Style="{StaticResource FieldHint}" Margin="0,5,0,0"
                                    Text="Ein Klick nach der Workflow-Auswahl. Hardware wird aus Manifesten geplant, Kosten vor dem Start bestätigt. Unbekannte SSH-Fingerprints müssen separat verifiziert werden." />
                     </StackPanel>
+                </Grid>
+
+                    </Grid>
+                    <ScrollViewer x:Name="StoryWorkflowPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,8,0,6">
+                            <TextBlock FontSize="20" FontWeight="SemiBold" Text="Text-KI und Storytelling" Margin="0,0,0,10" />
+                            <Border Style="{StaticResource SurfaceCard}" Padding="16">
+                                <StackPanel>
+                                    <TextBlock x:Name="StoryModelTitle" FontSize="18" FontWeight="SemiBold" Text="Painted Fantasy v4.1 · Q8" />
+                                    <TextBlock Text="24B · 32.768 Tokens · 25,1 GB Modell · llama.cpp" Margin="0,5,0,8" />
+                                    <TextBlock Style="{StaticResource FieldHint}" TextWrapping="Wrap" Text="Für kreative Geschichten, Dialoge und interaktive Textadventures. Ein Modell, eine GPU; keine ComfyUI-Installation. GitHub-Lesetoken zusätzlich für runpodllms freigeben." />
+                                    <TextBlock FontWeight="SemiBold" Text="Hardware" Margin="0,14,0,5" />
+                                    <ComboBox x:Name="StoryWorkflowGpu" ItemsSource="{Binding StoryGpuChoices}" SelectedItem="{Binding StoryGpu}" DisplayMemberPath="Display" Width="275" HorizontalAlignment="Left" />
+                                    <TextBlock Style="{StaticResource FieldHint}" Text="Empfohlen: RTX A6000 (48 GB) · 1 GPU · 80 GB Disk. Live-Tarif vor kostenpflichtigem Start." TextWrapping="Wrap" Margin="0,6,0,8" />
+                                    <WrapPanel>
+                                        <Button x:Name="StoryWorkflowDeployButton" Command="{Binding StoryDeployCommand}" Content="Automatisch bereitstellen: Pod + Text-KI …" Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource OnAccentBrush}" />
+                                        <Button Command="{Binding StoryCreateCommand}" Content="Nur Pod erstellen …" />
+                                        <Button Click="GoToPods_Click" Content="Vorhandenen Pod auswählen" />
+                                    </WrapPanel>
+                                    <TextBlock Style="{StaticResource FieldHint}" Text="Der automatische Start wartet auf die neue Instanz und installiert Painted Fantasy nach SSH-Fingerprint-Prüfung. Bei einem vorhandenen Pod bitte diesen auswählen; keine automatische Neuerstellung." TextWrapping="Wrap" Margin="0,8,0,0" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock FontWeight="SemiBold" Text="Bereits laufende Instanz" Margin="0,13,0,5" />
+                            <TextBlock Text="{Binding InstanceSummary}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Message}" Style="{StaticResource FieldHint}" TextWrapping="Wrap" Margin="0,5,0,4" />
+                            <WrapPanel>
+                                <Button Command="{Binding StoryStartCommand}" Content="Painted Fantasy auf ausgewähltem Pod starten …" />
+                                <Button Command="{Binding StoryOpenCommand}" Content="Storytelling / API öffnen" />
+                                <Button Command="{Binding StoryCopyKeyCommand}" Content="API-Key kopieren" />
+                            </WrapPanel>
+                            <TextBlock Style="{StaticResource FieldHint}" Text="OpenCode: http://127.0.0.1:8000/v1 · painted-fantasy-v41-q8" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ScrollViewer>
                 </Grid>
             </TabItem>
             <TabItem Header="Neue Instanz">
@@ -526,10 +572,9 @@
                         <Border Style="{StaticResource SurfaceCard}" Padding="10">
                             <StackPanel>
                                 <TextBlock FontWeight="SemiBold" Text="Storytelling: Painted Fantasy v4.1 · Q8 · 32K Kontext" />
-                                <TextBlock Style="{StaticResource FieldHint}" TextWrapping="Wrap" Text="Separate Text-KI, keine ComfyUI-Installation. GitHub-Lesetoken zusätzlich für runpodllms freigeben. Eine GPU, 80 GB Disk. Empfohlen: RTX A6000." />
+                                <TextBlock Style="{StaticResource FieldHint}" TextWrapping="Wrap" Text="Textmodell-Konfiguration und neue Storytelling-Pods unter Workflows → Text-KI auswählen." />
                                 <WrapPanel>
-                                    <ComboBox ItemsSource="{Binding StoryGpuChoices}" SelectedItem="{Binding StoryGpu}" DisplayMemberPath="Display" MinWidth="190" />
-                                    <Button Command="{Binding StoryCreateCommand}" Content="Storytelling-Pod erstellen …" />
+                                    <Button Click="GoToStoryWorkflows_Click" Content="Text-KI-Workflow auswählen" />
                                     <Button Command="{Binding StoryStartCommand}" Content="Painted Fantasy starten …" />
                                     <Button Command="{Binding StoryOpenCommand}" Content="Storytelling / API öffnen" />
                                     <Button Command="{Binding StoryCopyKeyCommand}" Content="API-Key kopieren" />

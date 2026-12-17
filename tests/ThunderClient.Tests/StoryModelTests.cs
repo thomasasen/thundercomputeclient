@@ -25,6 +25,20 @@ public sealed class StoryModelTests
     }
 
     [Fact]
+    public void DuplicateProviderPodsAndChangedIdentitiesAreRejected()
+    {
+        var created = new InstanceItem("pod-1", "uuid-1", "", "CREATING", "a6000", "", 0, null);
+        var running = created with { Status = "RUNNING", Ip = "127.0.0.1", Port = 22 };
+        StoryModel.RequireEmptyProvider(Array.Empty<InstanceItem>());
+        Assert.Throws<InvalidOperationException>(() => StoryModel.RequireEmptyProvider(new[] { running }));
+        Assert.True(StoryModel.MatchesCreatedPod(created, running));
+        Assert.False(StoryModel.MatchesCreatedPod(created, running with { Uuid = "uuid-2" }));
+        Assert.False(StoryModel.MatchesCreatedPod(created, running with { Id = "pod-2" }));
+        Assert.True(StoryModel.MatchesCreatedPod(created with { Uuid = "" }, running));
+        Assert.False(StoryModel.MatchesCreatedPod(created with { Uuid = "" }, running with { Uuid = "" }));
+    }
+
+    [Fact]
     public void RejectsShellInjectionAndVerifiesModelAlias()
     {
         Assert.Throws<ArgumentException>(() => StoryModel.BuildLaunchScript("x", "{}", "'; echo unsafe"));

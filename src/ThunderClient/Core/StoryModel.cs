@@ -15,6 +15,17 @@ public static class StoryModel
     public const int DiskGb = 80;
     private const string Api = "https://api.github.com/repos/thomasasen/runpodllms/contents/";
 
+    public static void RequireEmptyProvider(IReadOnlyCollection<InstanceItem> existing)
+    {
+        if (existing.Count != 0)
+            throw new InvalidOperationException("Thunder meldet bereits einen Pod. Vorhandenen Pod auswählen; keine zweite Instanz wird automatisch angelegt.");
+    }
+
+    public static bool MatchesCreatedPod(InstanceItem created, InstanceItem current) =>
+        !string.IsNullOrWhiteSpace(created.Id) && created.Id == current.Id &&
+        !string.IsNullOrWhiteSpace(current.Uuid) &&
+        (string.IsNullOrWhiteSpace(created.Uuid) || created.Uuid == current.Uuid);
+
     public static async Task<(string Bootstrap, string Profile)> FetchAsync(string token, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(token))

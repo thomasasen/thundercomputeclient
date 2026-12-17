@@ -88,6 +88,7 @@ public sealed class MainViewModel : Bindable, IDisposable
     public event Action? PodCreated;
     public event Action? DeploymentLogsRequested;
     public RelayCommand ApplyHardwareGuidanceCommand { get; }
+    public AsyncCommand StoryDeployCommand { get; }
     public AsyncCommand StoryCreateCommand { get; }
     public AsyncCommand StoryStartCommand { get; }
     public AsyncCommand StoryOpenCommand { get; }
@@ -144,7 +145,8 @@ public sealed class MainViewModel : Bindable, IDisposable
         }
         StoryGpuChoices = available.Where(x => x.Key is "a6000" or "l40" or "a100").ToArray();
         StoryGpu = StoryGpuChoices.First();
-        StoryCreateCommand = New(CreateStoryPodAsync);
+        StoryDeployCommand = New(() => CreateStoryPodAsync(deploy: true));
+        StoryCreateCommand = New(() => CreateStoryPodAsync(deploy: false));
         StoryStartCommand = New(StartStoryAsync);
         StoryOpenCommand = New(OpenStoryAsync);
         StoryCopyKeyCommand = new RelayCommand(() =>
@@ -1210,7 +1212,7 @@ public sealed class MainViewModel : Bindable, IDisposable
         }
     }
 
-    private async Task CreateStoryPodAsync()
+    private async Task CreateStoryPodAsync(bool deploy)
     {
         if (Busy || AutoDeploymentRunning) throw new InvalidOperationException("Andere Pod-Aktion läuft.");
         var gpu = StoryGpu;
@@ -1218,21 +1220,46 @@ public sealed class MainViewModel : Bindable, IDisposable
             throw new InvalidOperationException("Eine Storytelling-GPU auswählen.");
         if (!gpu.Enabled) throw new InvalidOperationException("GPU zuerst in Neue Instanz aktivieren.");
         Busy = true;
+        var ct = _shutdown.Token;
         try
         {
-            var rates = await _livePricing.QuoteAsync(new[] { gpu }, 1, StoryModel.DiskGb, _shutdown.Token);
+            // Validate the private artifact and SSH prerequisites before billable creation.
+            var files = await StoryModel.FetchAsync(_vault.Read("github") ?? "", ct);
+            var thunderToken = _vault.Read("thunder-api");
+            if (string.IsNullOrWhiteSpace(thunderToken))
+                throw new InvalidOperationException("Vor einer neuen kostenpflichtigen Instanz Thunder-API-Token hinterlegen.");
+            var existing = await _thunder.ListAsync(ct);
+            StoryModel.RequireEmptyProvider(existing);
+            await _thunderSshApi.ValidateTokenAsync(thunderToken, ct, existing);
+            var identity = await _thunderSshApi.PrepareIdentityAsync(
+                Environment.GetEnvironmentVariable("THUNDERCLIENT_SSH_KEY"), ct);
+            var rates = await _livePricing.QuoteAsync(new[] { gpu }, 1, StoryModel.DiskGb, ct);
             var rate = rates[gpu.Key].HourlyUsd;
             if (rate > MaximumHourlyUsd)
                 throw new InvalidOperationException("Aktueller Tarif überschreitet die Preisgrenze. Kein Pod erstellt.");
             if (!_dialogs.Confirm("Kostenpflichtigen Storytelling-Pod erstellen",
                 $"Painted Fantasy Q8: 1 × {gpu.Display}, {StoryModel.DiskGb} GB Disk, Live-Tarif {rate:N3} USD/h. " +
-                "Vorhandene Pods bleiben unverändert. Kosten ab Create. Jetzt erstellen?"))
+                "Vorhandene Pods bleiben unverändert. Kosten ab Create. " +
+                (deploy ? "Danach automatisch warten, SSH prüfen und Textmodell laden. " : "") +
+                "Jetzt genau einen neuen Pod erstellen?"))
                 return;
             var instance = await _thunder.CreateWithFallbackAsync(new[] { gpu }, 1, StoryModel.DiskGb,
-                "base", MaximumHourlyUsd, _lockDirectory, Log, _shutdown.Token);
-            await RefreshInstancesAsync();
-            SelectedInstance = Instances.FirstOrDefault(x => x.Id == instance.Id);
-            Message = "Storytelling-Pod erstellt. Nach RUNNING Painted Fantasy starten.";
+                "base", MaximumHourlyUsd, _lockDirectory, Log, ct);
+            await RefreshInstancesAsync(ct);
+            SelectedInstance = Instances.FirstOrDefault(x => StoryModel.MatchesCreatedPod(instance, x));
+            PodCreated?.Invoke();
+            Message = "Storytelling-Pod erstellt. " + (deploy ? "Warte auf SSH." : "Nach RUNNING Painted Fantasy starten.");
+            if (!deploy) return;
+
+            var target = await AutoProvisioning.WaitForRunningSshAsync(instance.Id,
+                c => _thunder.ListAsync(c), (delay, c) => Task.Delay(delay, c),
+                line => Log("[STORY-DEPLOY] " + line), tolerateMissing: true, ct: ct);
+            if (!StoryModel.MatchesCreatedPod(instance, target))
+                throw new InvalidOperationException("Instanz-UUID stimmt nicht überein. Kein Modell gestartet.");
+            await RefreshInstancesAsync(ct);
+            SelectedInstance = Instances.SingleOrDefault(x => x.Id == target.Id && x.Uuid == target.Uuid)
+                ?? throw new InvalidOperationException("Pod ist nicht mehr eindeutig im Status. Keine Neuerstellung.");
+            await StartStoryCoreAsync(SelectedInstance!, files, identity, thunderToken, ct);
         }
         finally { Busy = false; }
     }
@@ -1250,20 +1277,32 @@ public sealed class MainViewModel : Bindable, IDisposable
         try
         {
             var files = await StoryModel.FetchAsync(_vault.Read("github") ?? "", _shutdown.Token);
-            var key = _vault.Read("story-api");
-            if (string.IsNullOrEmpty(key))
-            {
-                key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-                _vault.Save("story-api", key);
-            }
-            if (SelectedInstance?.Uuid != instance.Uuid) throw new InvalidOperationException("Pod-Auswahl hat sich geändert.");
-            var ssh = await TrustedSshAsync();
-            var result = await _ssh.RunScriptAsync(ssh, StoryModel.BuildLaunchScript(files.Bootstrap, files.Profile, key),
-                Log, _shutdown.Token);
-            if (!result.Success) throw new ExternalCommandException("Storytelling-Start", result);
-            Message = "Painted Fantasy startet. Nach Modelldownload 'Storytelling / API öffnen' prüfen.";
+            await StartStoryCoreAsync(instance, files, null, null, _shutdown.Token);
         }
         finally { Busy = false; }
+    }
+
+    private async Task StartStoryCoreAsync(InstanceItem instance, (string Bootstrap, string Profile) files,
+        ThunderIdempotentSshAccess.LocalIdentity? identity, string? thunderToken, CancellationToken ct)
+    {
+        if (SelectedInstance?.Id != instance.Id || SelectedInstance?.Uuid != instance.Uuid)
+            throw new InvalidOperationException("Pod-Auswahl hat sich geändert. Kein Modell gestartet.");
+        var key = _vault.Read("story-api");
+        if (string.IsNullOrEmpty(key))
+        {
+            key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            _vault.Save("story-api", key);
+        }
+        var ssh = await TrustedSshAsync(ct, Log, identity, thunderToken);
+        var probe = await _ssh.WaitForAuthenticationAsync(ssh, Log, ct: ct);
+        if (!probe.Success)
+            throw new InvalidOperationException("SSH-Anmeldung fehlgeschlagen. Vorhandenen Pod prüfen; keine Neuerstellung.");
+        if (SelectedInstance?.Id != instance.Id || SelectedInstance.Uuid != instance.Uuid)
+            throw new InvalidOperationException("Pod-Auswahl hat sich geändert. Kein Modell gestartet.");
+        var result = await _ssh.RunScriptAsync(ssh, StoryModel.BuildLaunchScript(files.Bootstrap, files.Profile, key),
+            Log, ct);
+        if (!result.Success) throw new ExternalCommandException("Storytelling-Start", result);
+        Message = "Painted Fantasy startet. Nach Modelldownload 'Storytelling / API öffnen' prüfen.";
     }
 
     private async Task OpenStoryAsync()
