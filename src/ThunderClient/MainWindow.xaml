@@ -523,6 +523,20 @@
                     </Border>
                     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" MaxHeight="355">
                         <StackPanel>
+                        <Border Style="{StaticResource SurfaceCard}" Padding="10">
+                            <StackPanel>
+                                <TextBlock FontWeight="SemiBold" Text="Storytelling: Painted Fantasy v4.1 · Q8 · 32K Kontext" />
+                                <TextBlock Style="{StaticResource FieldHint}" TextWrapping="Wrap" Text="Separate Text-KI, keine ComfyUI-Installation. GitHub-Lesetoken zusätzlich für runpodllms freigeben. Eine GPU, 80 GB Disk. Empfohlen: RTX A6000." />
+                                <WrapPanel>
+                                    <ComboBox ItemsSource="{Binding StoryGpuChoices}" SelectedItem="{Binding StoryGpu}" DisplayMemberPath="Display" MinWidth="190" />
+                                    <Button Command="{Binding StoryCreateCommand}" Content="Storytelling-Pod erstellen …" />
+                                    <Button Command="{Binding StoryStartCommand}" Content="Painted Fantasy starten …" />
+                                    <Button Command="{Binding StoryOpenCommand}" Content="Storytelling / API öffnen" />
+                                    <Button Command="{Binding StoryCopyKeyCommand}" Content="API-Key kopieren" />
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource FieldHint}" Text="OpenCode: http://127.0.0.1:8000/v1 · painted-fantasy-v41-q8" />
+                            </StackPanel>
+                        </Border>
                         <WrapPanel Margin="0,10">
                             <Button x:Name="PodSetupButton" Click="OpenPodSetup_Click"
                                     Content="4  Installation &amp; Logs" />

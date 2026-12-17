@@ -527,14 +527,15 @@ public sealed class SshService(ICommandRunner commands)
     private static string QuoteWindows(string text) =>
         "\"" + text.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
-    public void StartTunnel(SshConnection endpoint)
+    public void StartTunnel(SshConnection endpoint, int port = 8188)
     {
-        var identity = endpoint.Host + ":" + endpoint.Port;
+        if (port is not (8188 or 8000)) throw new ArgumentOutOfRangeException(nameof(port));
+        var identity = endpoint.Host + ":" + endpoint.Port + ":" + port;
         if (TunnelIsRunning && _tunnelIdentity == identity) return;
         StopTunnel();
         var start = new ProcessStartInfo(ProcessRunner.ResolveOpenSshPath("ssh")) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in CommonArgs(endpoint)) start.ArgumentList.Add(arg);
-        foreach (var arg in new[] { "-o", "ExitOnForwardFailure=yes", "-N", "-L", "127.0.0.1:8188:127.0.0.1:8188", $"ubuntu@{endpoint.Host}" })
+        foreach (var arg in new[] { "-o", "ExitOnForwardFailure=yes", "-N", "-L", $"127.0.0.1:{port}:127.0.0.1:{port}", $"ubuntu@{endpoint.Host}" })
             start.ArgumentList.Add(arg);
         _tunnel = Process.Start(start) ?? throw new InvalidOperationException("SSH-Tunnel konnte nicht gestartet werden.");
         _tunnelIdentity = identity;

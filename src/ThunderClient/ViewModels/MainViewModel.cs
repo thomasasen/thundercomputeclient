@@ -88,6 +88,12 @@ public sealed class MainViewModel : Bindable, IDisposable
     public event Action? PodCreated;
     public event Action? DeploymentLogsRequested;
     public RelayCommand ApplyHardwareGuidanceCommand { get; }
+    public AsyncCommand StoryCreateCommand { get; }
+    public AsyncCommand StoryStartCommand { get; }
+    public AsyncCommand StoryOpenCommand { get; }
+    public RelayCommand StoryCopyKeyCommand { get; }
+    public IReadOnlyList<GpuChoice> StoryGpuChoices { get; }
+    public GpuChoice StoryGpu { get; set; }
     public AsyncCommand SyncCommand { get; }
     public AsyncCommand RunSystemChecksCommand { get; }
     public AsyncCommand RefreshInstancesCommand { get; }
@@ -136,6 +142,21 @@ public sealed class MainViewModel : Bindable, IDisposable
             GpuChoices.Add(gpu);
             gpu.PropertyChanged += (_, _) => RefreshPreview();
         }
+        StoryGpuChoices = available.Where(x => x.Key is "a6000" or "l40" or "a100").ToArray();
+        StoryGpu = StoryGpuChoices.First();
+        StoryCreateCommand = New(CreateStoryPodAsync);
+        StoryStartCommand = New(StartStoryAsync);
+        StoryOpenCommand = New(OpenStoryAsync);
+        StoryCopyKeyCommand = new RelayCommand(() =>
+        {
+            try
+            {
+                var key = _vault.Read("story-api") ?? throw new InvalidOperationException("Zuerst Painted Fantasy starten.");
+                System.Windows.Clipboard.SetText(key);
+                Message = "API-Key kopiert. In OpenCode als PAINTED_FANTASY_API_KEY setzen; Zwischenablage anschließend leeren.";
+            }
+            catch (Exception ex) { Error(ex); }
+        });
         SyncCommand = New(SyncAsync);
         RunSystemChecksCommand = New(RunSystemChecksAsync);
         RefreshInstancesCommand = New(() => RefreshInstancesAsync());
@@ -1189,6 +1210,81 @@ public sealed class MainViewModel : Bindable, IDisposable
         }
     }
 
+    private async Task CreateStoryPodAsync()
+    {
+        if (Busy || AutoDeploymentRunning) throw new InvalidOperationException("Andere Pod-Aktion läuft.");
+        var gpu = StoryGpu;
+        if (gpu is null || !StoryGpuChoices.Contains(gpu))
+            throw new InvalidOperationException("Eine Storytelling-GPU auswählen.");
+        if (!gpu.Enabled) throw new InvalidOperationException("GPU zuerst in Neue Instanz aktivieren.");
+        Busy = true;
+        try
+        {
+            var rates = await _livePricing.QuoteAsync(new[] { gpu }, 1, StoryModel.DiskGb, _shutdown.Token);
+            var rate = rates[gpu.Key].HourlyUsd;
+            if (rate > MaximumHourlyUsd)
+                throw new InvalidOperationException("Aktueller Tarif überschreitet die Preisgrenze. Kein Pod erstellt.");
+            if (!_dialogs.Confirm("Kostenpflichtigen Storytelling-Pod erstellen",
+                $"Painted Fantasy Q8: 1 × {gpu.Display}, {StoryModel.DiskGb} GB Disk, Live-Tarif {rate:N3} USD/h. " +
+                "Vorhandene Pods bleiben unverändert. Kosten ab Create. Jetzt erstellen?"))
+                return;
+            var instance = await _thunder.CreateWithFallbackAsync(new[] { gpu }, 1, StoryModel.DiskGb,
+                "base", MaximumHourlyUsd, _lockDirectory, Log, _shutdown.Token);
+            await RefreshInstancesAsync();
+            SelectedInstance = Instances.FirstOrDefault(x => x.Id == instance.Id);
+            Message = "Storytelling-Pod erstellt. Nach RUNNING Painted Fantasy starten.";
+        }
+        finally { Busy = false; }
+    }
+
+    private async Task StartStoryAsync()
+    {
+        if (Busy || AutoDeploymentRunning) throw new InvalidOperationException("Andere Pod-Aktion läuft.");
+        var instance = SelectedInstance ?? throw new InvalidOperationException("Storytelling-Pod auswählen.");
+        if (instance.Status != "RUNNING") throw new InvalidOperationException("Pod ist noch nicht RUNNING.");
+        if (!_dialogs.Confirm("Painted Fantasy starten",
+            $"Auf Pod {instance.Id} das 25,1-GB-Textmodell laden und GPU verwenden? " +
+            "Eine freie GPU ab 48 GB VRAM ist erforderlich. Keine andere Installation wird gestoppt. Kosten des Pods laufen."))
+            return;
+        Busy = true;
+        try
+        {
+            var files = await StoryModel.FetchAsync(_vault.Read("github") ?? "", _shutdown.Token);
+            var key = _vault.Read("story-api");
+            if (string.IsNullOrEmpty(key))
+            {
+                key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                _vault.Save("story-api", key);
+            }
+            if (SelectedInstance?.Uuid != instance.Uuid) throw new InvalidOperationException("Pod-Auswahl hat sich geändert.");
+            var ssh = await TrustedSshAsync();
+            var result = await _ssh.RunScriptAsync(ssh, StoryModel.BuildLaunchScript(files.Bootstrap, files.Profile, key),
+                Log, _shutdown.Token);
+            if (!result.Success) throw new ExternalCommandException("Storytelling-Start", result);
+            Message = "Painted Fantasy startet. Nach Modelldownload 'Storytelling / API öffnen' prüfen.";
+        }
+        finally { Busy = false; }
+    }
+
+    private async Task OpenStoryAsync()
+    {
+        if (Busy || AutoDeploymentRunning) throw new InvalidOperationException("Andere Pod-Aktion läuft.");
+        var key = _vault.Read("story-api") ?? throw new InvalidOperationException("Zuerst Painted Fantasy starten.");
+        Busy = true;
+        try
+        {
+            var ssh = await TrustedSshAsync();
+            var result = await _ssh.RunScriptAsync(ssh, StoryModel.BuildStatusScript(key), Log, _shutdown.Token);
+            if (!result.Success) throw new InvalidOperationException("Painted Fantasy noch nicht bereit. Remote-Log unter Downloads & Logs prüfen und erneut versuchen.");
+            _ssh.StartTunnel(ssh, StoryModel.Port);
+            await Task.Delay(600, _shutdown.Token);
+            if (!_ssh.TunnelIsRunning) throw new InvalidOperationException("SSH-Tunnel konnte nicht gestartet werden.");
+            Process.Start(new ProcessStartInfo("http://127.0.0.1:8000/") { UseShellExecute = true });
+            Message = "Painted Fantasy: http://127.0.0.1:8000/v1 für OpenCode. API-Key über den separaten Button kopieren.";
+        }
+        finally { Busy = false; }
+    }
+
     private async Task CreateAsync()
     {
         if (AutoDeploymentRunning)
@@ -1606,7 +1702,7 @@ public sealed class MainViewModel : Bindable, IDisposable
     private string RedactKnownSecrets(string line)
     {
         var safe = Sanitize(line);
-        foreach (var service in new[] { "github", "huggingface", "civitai", "thunder-api" })
+        foreach (var service in new[] { "github", "huggingface", "civitai", "thunder-api", "story-api" })
         {
             var secret = _vault.Read(service);
             if (!string.IsNullOrEmpty(secret)) safe = safe.Replace(secret, "[GESCHWÄRZT]", StringComparison.Ordinal);
