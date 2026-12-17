@@ -280,8 +280,15 @@
                                     <TextBlock Text="24B · 32.768 Tokens · 25,1 GB Modell · llama.cpp" Margin="0,5,0,8" />
                                     <TextBlock Style="{StaticResource FieldHint}" TextWrapping="Wrap" Text="Für kreative Geschichten, Dialoge und interaktive Textadventures. Ein Modell, eine GPU; keine ComfyUI-Installation. GitHub-Lesetoken zusätzlich für runpodllms freigeben." />
                                     <TextBlock FontWeight="SemiBold" Text="Hardware" Margin="0,14,0,5" />
-                                    <ComboBox x:Name="StoryWorkflowGpu" ItemsSource="{Binding StoryGpuChoices}" SelectedItem="{Binding StoryGpu}" DisplayMemberPath="Display" Width="275" HorizontalAlignment="Left" />
-                                    <TextBlock Style="{StaticResource FieldHint}" Text="Empfohlen: RTX A6000 (48 GB) · 1 GPU · 80 GB Disk. Live-Tarif vor kostenpflichtigem Start." TextWrapping="Wrap" Margin="0,6,0,8" />
+                                    <ComboBox x:Name="StoryWorkflowGpu" IsEnabled="{Binding CanEditStoryHardware}" ItemsSource="{Binding StoryGpuChoices}" SelectedItem="{Binding StoryGpu}" DisplayMemberPath="Display" Width="275" HorizontalAlignment="Left" />
+                                    <TextBlock Style="{StaticResource FieldHint}" Text="Empfohlen: RTX A6000 (48 GB) · 1 GPU · Disk ab 80 GB, angepasst an Thunder." TextWrapping="Wrap" Margin="0,6,0,8" />
+                                    <TextBlock FontWeight="SemiBold" Text="Disk (GB)" Margin="0,4,0,4" />
+                                    <WrapPanel>
+                                        <TextBox x:Name="StoryDiskInput" IsEnabled="{Binding CanEditStoryHardware}" Text="{Binding StoryDiskRequest, UpdateSourceTrigger=PropertyChanged}" Width="110" ToolTip="Leer = kleinste geeignete Größe aus der Live-Spezifikation" />
+                                        <Button x:Name="StoryHardwareQuoteButton" IsEnabled="{Binding CanEditStoryHardware}" Command="{Binding StoryQuoteCommand}" Content="Live-Konfiguration prüfen" />
+                                    </WrapPanel>
+                                    <TextBlock Style="{StaticResource FieldHint}" Text="Leer lassen für automatische Auswahl. Manuell: ganze GB innerhalb des Live-Bereichs." TextWrapping="Wrap" />
+                                    <TextBlock x:Name="StoryHardwareSummaryText" Text="{Binding StoryHardwareSummary}" TextWrapping="Wrap" Margin="0,6,0,8" />
                                     <WrapPanel>
                                         <Button x:Name="StoryWorkflowDeployButton" Command="{Binding StoryDeployCommand}" Content="Automatisch bereitstellen: Pod + Text-KI …" Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource OnAccentBrush}" />
                                         <Button Command="{Binding StoryCreateCommand}" Content="Nur Pod erstellen …" />

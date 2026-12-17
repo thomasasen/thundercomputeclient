@@ -105,6 +105,9 @@ public partial class MainWindow : Window, IUserDialogs
                         UpdateLayout();
                         if (!StoryWorkflowPanel.IsVisible || ComfyWorkflowPanel.IsVisible ||
                             !StoryModelTitle.IsVisible || !StoryWorkflowDeployButton.IsVisible ||
+                            !StoryDiskInput.IsVisible || !StoryHardwareQuoteButton.IsVisible ||
+                            StoryDiskInput.Text != "" ||
+                            !StoryHardwareSummaryText.IsVisible ||
                             StoryWorkflowGpu.Items.Count != 3 ||
                             StoryWorkflowGpu.SelectedItem is not GpuChoice { Key: "a6000" })
                             throw new InvalidOperationException("Text-KI fehlt in der Workflow-Bibliothek.");

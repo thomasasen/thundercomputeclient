@@ -20,16 +20,56 @@ public class ThunderPublicPricingTests
             var content = path switch
             {
                 "/v2/pricing" => A100PriceSurge
-                    ? """{"pricing":{"l40_x1":0.79,"a100xl_x1":1.95,"additional_vcpus":0.04,"disk_gb":0.0003}}"""
-                    : """{"pricing":{"l40_x1":0.79,"a100xl_x1":1.09,"additional_vcpus":0.04,"disk_gb":0.0003}}""",
+                    ? """{"pricing":{"a6000_x1":0.35,"l40_x1":0.79,"a100xl_x1":1.95,"additional_vcpus":0.04,"disk_gb":0.0003}}"""
+                    : """{"pricing":{"a6000_x1":0.35,"l40_x1":0.79,"a100xl_x1":1.09,"additional_vcpus":0.04,"disk_gb":0.0003}}""",
                 "/v2/specs" => MissingA100
-                    ? """{"specs":{"l40_x1":{"vramGB":48,"vcpuOptions":[6,8,10,12],"storageGB":{"min":100,"max":500}}}}"""
-                    : """{"specs":{"l40_x1":{"vramGB":48,"vcpuOptions":[6,8,10,12],"storageGB":{"min":100,"max":500}},"a100xl_x1":{"vramGB":80,"vcpuOptions":[4,8,12],"storageGB":{"min":100,"max":500}}}}""",
+                    ? """{"specs":{"a6000_x1":{"vramGB":48,"vcpuOptions":[6,8],"storageGB":{"min":100,"max":500}},"l40_x1":{"vramGB":48,"vcpuOptions":[6,8,10,12],"storageGB":{"min":100,"max":500}}}}"""
+                    : """{"specs":{"a6000_x1":{"vramGB":48,"vcpuOptions":[6,8],"storageGB":{"min":100,"max":500}},"l40_x1":{"vramGB":48,"vcpuOptions":[6,8,10,12],"storageGB":{"min":100,"max":500}},"a100xl_x1":{"vramGB":80,"vcpuOptions":[4,8,12],"storageGB":{"min":100,"max":500}}}}""",
                 _ => throw new InvalidOperationException("Undokumentierter Endpunkt")
             };
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             { Content = new StringContent(content, Encoding.UTF8, "application/json") });
         }
+    }
+
+    [Fact]
+    public async Task StoryAutoDiskSelectsProviderMinimumRatherThanInvalid80Gb()
+    {
+        using var http = new HttpClient(new FakeHandler());
+        var service = new ThunderPublicPricing(http);
+        var gpu = new GpuChoice("a6000", "RTX A6000", 48, 6, .35m);
+        var plan = await service.QuoteStorageAsync(gpu, 1, 80, null);
+        Assert.Equal(100, plan.MinimumDiskGb);
+        Assert.Equal(500, plan.MaximumDiskGb);
+        Assert.Equal(100, plan.Quote.DiskGb);
+        Assert.Equal("a6000", plan.Quote.GpuKey);
+        Assert.Equal(6, plan.Quote.Vcpus);
+        Assert.Equal(plan.Quote.HourlyUsd, (await service.QuoteAsync([gpu], 1, 100))["a6000"].HourlyUsd);
+    }
+
+    [Fact]
+    public async Task StoryManualDiskIsQuotedExactlyAndOutOfRangeIsNotSilentlyChanged()
+    {
+        using var http = new HttpClient(new FakeHandler());
+        var service = new ThunderPublicPricing(http);
+        var gpu = new GpuChoice("a6000", "RTX A6000", 48, 6, .35m);
+        var manual = await service.QuoteStorageAsync(gpu, 1, 80, 160);
+        Assert.Equal(160, manual.Quote.DiskGb);
+        Assert.True(manual.Quote.HourlyUsd > (await service.QuoteStorageAsync(gpu, 1, 80, null)).Quote.HourlyUsd);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => service.QuoteStorageAsync(gpu, 1, 80, 80));
+        Assert.Contains("100–500", error.Message);
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.QuoteStorageAsync(gpu, 1, 80, 501));
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.QuoteStorageAsync(gpu, 1, 600, null));
+    }
+
+    [Fact]
+    public async Task StoryAutoDiskRespectsPlanningFloorAndGpuSpecificSpec()
+    {
+        using var http = new HttpClient(new FakeHandler());
+        var service = new ThunderPublicPricing(http);
+        var gpu = new GpuChoice("l40", "L40", 48, 6, .79m);
+        Assert.Equal(130, (await service.QuoteStorageAsync(gpu, 1, 130, null)).Quote.DiskGb);
+        Assert.Equal(100, (await service.QuoteStorageAsync(gpu, 1, 80, null)).Quote.DiskGb);
     }
 
     [Fact]

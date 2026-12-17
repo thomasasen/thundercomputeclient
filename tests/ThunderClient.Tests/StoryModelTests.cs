@@ -25,6 +25,18 @@ public sealed class StoryModelTests
     }
 
     [Fact]
+    public void BlankDiskMeansAutomaticAndManualInputNeedsModelPlanningFloor()
+    {
+        Assert.Null(StoryModel.ParseRequestedDisk(""));
+        Assert.Null(StoryModel.ParseRequestedDisk("  "));
+        Assert.Equal(100, StoryModel.ParseRequestedDisk("100"));
+        Assert.Equal(150, StoryModel.ParseRequestedDisk(" 150 "));
+        Assert.Throws<InvalidOperationException>(() => StoryModel.ParseRequestedDisk("79"));
+        Assert.Throws<InvalidOperationException>(() => StoryModel.ParseRequestedDisk("100.5"));
+        Assert.Throws<InvalidOperationException>(() => StoryModel.ParseRequestedDisk("100 GB"));
+    }
+
+    [Fact]
     public void DuplicateProviderPodsAndChangedIdentitiesAreRejected()
     {
         var created = new InstanceItem("pod-1", "uuid-1", "", "CREATING", "a6000", "", 0, null);

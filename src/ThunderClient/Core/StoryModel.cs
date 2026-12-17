@@ -12,7 +12,17 @@ public static class StoryModel
     public const string Revision = "30ec437a1ff20054a802fc157b47fc870740fab2";
     public const string Alias = "painted-fantasy-v41-q8";
     public const int Port = 8000;
+    // Conservative total-disk planning floor; the provider's live minimum may be higher.
     public const int DiskGb = 80;
+
+    public static int? ParseRequestedDisk(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        if (!int.TryParse(input.Trim(), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var gb) || gb < DiskGb)
+            throw new InvalidOperationException($"Disk leer lassen (automatisch) oder eine ganze Zahl ab {DiskGb} GB eingeben.");
+        return gb;
+    }
     private const string Api = "https://api.github.com/repos/thomasasen/runpodllms/contents/";
 
     public static void RequireEmptyProvider(IReadOnlyCollection<InstanceItem> existing)
