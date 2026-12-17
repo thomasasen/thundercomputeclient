@@ -99,6 +99,23 @@ public partial class MainWindow : Window, IUserDialogs
                     UpdateLayout();
                     if (Navigation.SelectedIndex != index)
                         throw new InvalidOperationException("Sidebar und Inhalt sind nicht synchron: " + index);
+                    if (index == 1)
+                    {
+                        ShowWorkflowCategory(true);
+                        UpdateLayout();
+                        if (!StoryWorkflowPanel.IsVisible || ComfyWorkflowPanel.IsVisible ||
+                            !StoryModelTitle.IsVisible || !StoryWorkflowDeployButton.IsVisible ||
+                            !StoryDiskInput.IsVisible || !StoryHardwareQuoteButton.IsVisible ||
+                            StoryDiskInput.Text != "" ||
+                            !StoryHardwareSummaryText.IsVisible ||
+                            StoryWorkflowGpu.Items.Count != 3 ||
+                            StoryWorkflowGpu.SelectedItem is not GpuChoice { Key: "a6000" })
+                            throw new InvalidOperationException("Text-KI fehlt in der Workflow-Bibliothek.");
+                        ShowWorkflowCategory(false);
+                        UpdateLayout();
+                        if (!ComfyWorkflowPanel.IsVisible || StoryWorkflowPanel.IsVisible)
+                            throw new InvalidOperationException("ComfyUI/Storytelling sind nicht getrennt.");
+                    }
                     if (index == 2)
                     {
                         if (GpuList.ActualWidth < 450 ||
@@ -118,6 +135,13 @@ public partial class MainWindow : Window, IUserDialogs
                 MainTabs.SelectedIndex = index;
                 UpdateLayout();
                 VerifyDarkPageText(MainTabs, index);
+                if (index == 1)
+                {
+                    ShowWorkflowCategory(true);
+                    UpdateLayout();
+                    VerifyDarkPageText(MainTabs, index);
+                    ShowWorkflowCategory(false);
+                }
             }
             if (ThemeSelect.Items.OfType<ComboBoxItem>().Any(x =>
                     x.Foreground is not SolidColorBrush { Color: var color } ||
@@ -233,6 +257,23 @@ public partial class MainWindow : Window, IUserDialogs
 
     private void GoToCredentials_Click(object sender, RoutedEventArgs e) =>
         MainTabs.SelectedIndex = 5;
+
+    private void ShowComfyWorkflows_Click(object sender, RoutedEventArgs e) => ShowWorkflowCategory(false);
+    private void ShowStoryWorkflows_Click(object sender, RoutedEventArgs e) => ShowWorkflowCategory(true);
+
+    private void ShowWorkflowCategory(bool story)
+    {
+        ComfyWorkflowPanel.Visibility = story ? Visibility.Collapsed : Visibility.Visible;
+        StoryWorkflowPanel.Visibility = story ? Visibility.Visible : Visibility.Collapsed;
+        ComfyWorkflowCategoryButton.FontWeight = story ? FontWeights.Normal : FontWeights.Bold;
+        StoryWorkflowCategoryButton.FontWeight = story ? FontWeights.Bold : FontWeights.Normal;
+    }
+
+    private void GoToStoryWorkflows_Click(object sender, RoutedEventArgs e)
+    {
+        MainTabs.SelectedIndex = 1;
+        ShowWorkflowCategory(true);
+    }
 
     private void GoToPods_Click(object sender, RoutedEventArgs e) =>
         MainTabs.SelectedIndex = 3;

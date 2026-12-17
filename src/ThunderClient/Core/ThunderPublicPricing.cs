@@ -13,12 +13,35 @@ public sealed class ThunderPublicPricing(HttpClient http)
     public const string ApiOrigin = "https://api.thundercompute.com:8443/";
     public sealed record Quote(string GpuKey, decimal HourlyUsd, int Vcpus, int DiskGb);
 
+    public sealed record StorageQuote(Quote Quote, int MinimumDiskGb, int MaximumDiskGb);
+
     public async Task<IReadOnlyDictionary<string, Quote>> QuoteAsync(
         IReadOnlyList<GpuChoice> choices, int gpuCount, int diskGb,
         CancellationToken ct = default)
     {
-        if (choices.Count == 0 || gpuCount < 1 || diskGb < 1)
-            throw new InvalidOperationException("Keine gültige Hardware zur Live-Preisprüfung.");
+        var results = await QuoteCoreAsync(choices, gpuCount, diskGb, 1, ct);
+        return results.ToDictionary(x => x.Key, x => x.Value.Quote, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Read the provider range and compute the quote for exactly the selected disk.
+    /// No guessing or silently adjusting an explicitly entered size.
+    /// </summary>
+    public async Task<StorageQuote> QuoteStorageAsync(GpuChoice gpu, int gpuCount,
+        int minimumRequiredGb, int? requestedDiskGb, CancellationToken ct = default)
+    {
+        var results = await QuoteCoreAsync(new[] { gpu }, gpuCount,
+            requestedDiskGb, minimumRequiredGb, ct);
+        return results[gpu.Key];
+    }
+
+    private async Task<IReadOnlyDictionary<string, StorageQuote>> QuoteCoreAsync(
+        IReadOnlyList<GpuChoice> choices, int gpuCount, int? requestedDiskGb,
+        int minimumRequiredGb, CancellationToken ct)
+    {
+        if (choices.Count == 0 || gpuCount < 1 || minimumRequiredGb < 1 ||
+            (requestedDiskGb.HasValue && requestedDiskGb.Value < minimumRequiredGb))
+            throw new InvalidOperationException("Keine gültige Hardware zur Live-Preisprüfung: Diskbedarf mindestens " + minimumRequiredGb + " GB.");
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(18));
@@ -42,7 +65,7 @@ public sealed class ThunderPublicPricing(HttpClient http)
 
         var cpuRate = Rate(rates, "additional_vcpus");
         var diskRate = Rate(rates, "disk_gb");
-        var result = new Dictionary<string, Quote>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, StorageQuote>(StringComparer.OrdinalIgnoreCase);
         foreach (var gpu in choices)
         {
             // Match Thunder's official CLI canonical A100 80GB key (a100xl).
@@ -66,13 +89,18 @@ public sealed class ThunderPublicPricing(HttpClient http)
                 throw new InvalidDataException(
                     "Die gewählten " + gpu.Vcpus + " vCPUs sind laut Thunder-Spezifikation nicht zulässig: " + key);
             if (!spec.TryGetProperty("storageGB", out var storage) ||
+                storage.ValueKind != JsonValueKind.Object ||
                 !storage.TryGetProperty("min", out var diskMin) ||
                 !storage.TryGetProperty("max", out var diskMax) ||
                 !diskMin.TryGetInt32(out var min) ||
-                !diskMax.TryGetInt32(out var max) ||
-                diskGb < min || diskGb > max)
-                throw new InvalidDataException(
-                    "Die Diskgröße ist laut Thunder-Spezifikation nicht zulässig: " + key);
+                !diskMax.TryGetInt32(out var max) || min < 1 || max < min)
+                throw new InvalidDataException("Thunder-Diskbereich fehlt oder ist ungültig: " + key);
+            var usableMinimum = Math.Max(minimumRequiredGb, min);
+            if (usableMinimum > max)
+                throw new InvalidDataException($"Thunder erlaubt für {key} {min}–{max} GB Disk, das Modell benötigt mindestens {minimumRequiredGb} GB Planungsspeicher. Kein Pod erstellt.");
+            var diskGb = requestedDiskGb ?? usableMinimum;
+            if (diskGb < usableMinimum || diskGb > max)
+                throw new InvalidDataException($"Die Diskgröße {diskGb} GB ist für {key} nicht zulässig. Thunder: {min}–{max} GB; für diese Konfiguration: {usableMinimum}–{max} GB. Kein Pod erstellt.");
             if (!spec.TryGetProperty("vramGB", out var vram) ||
                 !vram.TryGetInt32(out var vramGb) || vramGb < gpu.VramGb)
                 throw new InvalidDataException(
@@ -85,7 +113,7 @@ public sealed class ThunderPublicPricing(HttpClient http)
             // override the higher of provider and published conservative rates.
             var approved = Math.Max(providerPrice,
                 Estimates.Hourly(gpu, gpuCount, diskGb));
-            result.Add(gpu.Key, new Quote(gpu.Key, approved, gpu.Vcpus, diskGb));
+            result.Add(gpu.Key, new StorageQuote(new Quote(gpu.Key, approved, gpu.Vcpus, diskGb), min, max));
         }
         return result;
     }
